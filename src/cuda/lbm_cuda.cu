@@ -29,6 +29,29 @@
     } \
 } while (0)
 
+/* Configuracao do lancamento e do layout, escolhida na compilacao:
+ *   -DBLOCK=256  threads por bloco (multiplo de 32, o tamanho do warp)
+ *   -DGRID_SM=1  grid = 32 x numero de SMs (grid-stride loop);
+ *                0 = um bloco para cada BLOCK celulas
+ *   -DSOA=1      f guardado por direcao (f[i][celula]): threads vizinhas
+ *                de um warp leem enderecos vizinhos (acesso coalescido);
+ *                0 = por celula (f[celula][i]), como no serial */
+#ifndef BLOCK
+#define BLOCK 256
+#endif
+#ifndef GRID_SM
+#define GRID_SM 0
+#endif
+#ifndef SOA
+#define SOA 0
+#endif
+
+#if SOA
+#define FI(idx, i) ((size_t)(i) * NCELLS + (size_t)(idx))
+#else
+#define FI(idx, i) ((size_t)(idx) * Q + (size_t)(i))
+#endif
+
 /* Copias das constantes do lattice em memoria de constante da GPU
  * (populadas a partir dos arrays do host via cudaMemcpyToSymbol). */
 __constant__ int    d_CX[Q];
@@ -60,16 +83,15 @@ __global__ void collide_kernel(double *f, const unsigned char *obstacle) {
          idx < NCELLS;
          idx += blockDim.x * gridDim.x) {
         if (obstacle[idx]) continue;
-        int base = idx * Q;
         double rho = 0.0, mx = 0.0, my = 0.0, mz = 0.0;
         for (int i = 0; i < Q; i++) {
-            double fi = f[base + i];
+            double fi = f[FI(idx, i)];
             rho += fi; mx += fi*d_CX[i]; my += fi*d_CY[i]; mz += fi*d_CZ[i];
         }
         double vx = mx/rho, vy = my/rho, vz = mz/rho;
         for (int i = 0; i < Q; i++) {
-            double fi = f[base + i];
-            f[base + i] = fi - (fi - feq_device(i, rho, vx, vy, vz)) / TAU;
+            double fi = f[FI(idx, i)];
+            f[FI(idx, i)] = fi - (fi - feq_device(i, rho, vx, vy, vz)) / TAU;
         }
     }
 }
@@ -82,20 +104,19 @@ __global__ void stream_kernel(const double *f, double *fn, const unsigned char *
         if (obstacle[idx]) continue;
         int x, y, z;
         idx_to_xyz(idx, &x, &y, &z);
-        int base = idx * Q;
         for (int i = 0; i < Q; i++) {
             int nx = x + d_CX[i], ny = y + d_CY[i], nz = z + d_CZ[i];
-            double val = f[base + i];
+            double val = f[FI(idx, i)];
             if (ny < 0 || ny >= NY || nz < 0 || nz >= NZ) {
-                fn[base + d_OPP[i]] = val;
+                fn[FI(idx, d_OPP[i])] = val;
             } else if (nx < 0 || nx >= NX) {
                 continue; /* tratado pelas condicoes de entrada/saida */
             } else {
                 int nidx = nx + NX * (ny + NY * nz);
                 if (obstacle[nidx]) {
-                    fn[base + d_OPP[i]] = val;
+                    fn[FI(idx, d_OPP[i])] = val;
                 } else {
-                    fn[nidx * Q + i] = val;
+                    fn[FI(nidx, i)] = val;
                 }
             }
         }
@@ -109,9 +130,8 @@ __global__ void inlet_bc_kernel(double *fn, const unsigned char *obstacle) {
     int y = t % NY, z = t / NY;
     int idx = 0 + NX * (y + NY * z);
     if (obstacle[idx]) return;
-    int base = idx * Q;
     for (int i = 0; i < Q; i++)
-        fn[base + i] = feq_device(i, 1.0, U_IN, 0.0, 0.0);
+        fn[FI(idx, i)] = feq_device(i, 1.0, U_IN, 0.0, 0.0);
 }
 
 /* Saida (x=NX-1): fluxo livre (zero-gradient) */
@@ -123,7 +143,7 @@ __global__ void outlet_bc_kernel(double *fn, const unsigned char *obstacle) {
     int idx2 = (NX-2) + NX * (y + NY * z);
     if (obstacle[idx]) return;
     for (int i = 0; i < Q; i++)
-        fn[idx*Q + i] = fn[idx2*Q + i];
+        fn[FI(idx, i)] = fn[FI(idx2, i)];
 }
 
 /* Extrai densidade/velocidade macroscopicas para visualizacao */
@@ -133,10 +153,9 @@ __global__ void macroscopic_kernel(const double *f, const unsigned char *obstacl
          idx < NCELLS;
          idx += blockDim.x * gridDim.x) {
         if (obstacle[idx]) { ux[idx] = uy[idx] = uz[idx] = 0.0; continue; }
-        int base = idx * Q;
         double rho = 0.0, mx = 0.0, my = 0.0, mz = 0.0;
         for (int i = 0; i < Q; i++) {
-            double fi = f[base + i];
+            double fi = f[FI(idx, i)];
             rho += fi; mx += fi*d_CX[i]; my += fi*d_CY[i]; mz += fi*d_CZ[i];
         }
         ux[idx] = mx/rho; uy[idx] = my/rho; uz[idx] = mz/rho;
@@ -192,7 +211,7 @@ int main(void) {
                 obstacle[IDX3D(x,y,z)] = (unsigned char)obst;
                 double ux0 = obst ? 0.0 : U_IN;
                 for (int i = 0; i < Q; i++)
-                    f[IDXF(x,y,z,i)] = feq_host(i, 1.0, ux0, 0.0, 0.0);
+                    f[FI(IDX3D(x,y,z), i)] = feq_host(i, 1.0, ux0, 0.0, 0.0);
             }
 
     /* Sabendo de antemao que f, fn e obstacle serao usados na GPU logo em
@@ -202,9 +221,11 @@ int main(void) {
     CUDA_CHECK(cudaMemPrefetchAsync(fn, ncells * Q * sizeof(double), device, 0));
     CUDA_CHECK(cudaMemPrefetchAsync(obstacle, ncells * sizeof(unsigned char), device, 0));
 
-    const int block   = 256; /* multiplo de 32 (tamanho do warp) */
-    const int grid     = (NCELLS   + block - 1) / block;
-    const int gridBC   = (NY * NZ + block - 1) / block;
+    const int block  = BLOCK;
+    const int grid   = GRID_SM ? 32 * prop.multiProcessorCount
+                               : (NCELLS + block - 1) / block;
+    const int gridBC = (NY * NZ + block - 1) / block;
+    printf("Config: bloco=%d grid=%d layout=%s\n", block, grid, SOA ? "SoA" : "AoS");
 
     double t0 = now_seconds();
 

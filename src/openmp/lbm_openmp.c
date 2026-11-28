@@ -21,6 +21,12 @@
 #include "../common/lbm_params.h"
 #include "../common/lbm_io.h"
 
+/* Politica de divisao dos lacos entre as threads, escolhida na
+ * compilacao: -DSCHED=static (padrao), -DSCHED=dynamic ou -DSCHED=guided */
+#ifndef SCHED
+#define SCHED static
+#endif
+
 /* Funcao de distribuicao de equilibrio (Maxwell-Boltzmann discretizada)
  * para a direcao i, dada a densidade e a velocidade macroscopica de uma
  * celula. E para onde as 19 f_i da celula "relaxam" a cada colisao. */
@@ -49,7 +55,7 @@ int main(void) {
 
     /* Inicializacao (paralela: cada thread "toca primeiro" a memoria que
      * vai usar nos passos seguintes - bom para afinidade em maquinas NUMA) */
-    #pragma omp parallel for collapse(2) schedule(static)
+    #pragma omp parallel for collapse(2) schedule(SCHED)
     for (int z = 0; z < NZ; z++) {
         for (int y = 0; y < NY; y++) {
             for (int x = 0; x < NX; x++) {
@@ -69,7 +75,7 @@ int main(void) {
 
     for (int step = 0; step < N_STEPS; step++) {
         /* 1. Colisao (BGK) em todas as celulas fluidas */
-        #pragma omp parallel for collapse(2) schedule(static)
+        #pragma omp parallel for collapse(2) schedule(SCHED)
         for (int z = 0; z < NZ; z++) {
             for (int y = 0; y < NY; y++) {
                 for (int x = 0; x < NX; x++) {
@@ -93,7 +99,7 @@ int main(void) {
 
         /* 2. Propagacao com bounce-back em obstaculo e paredes y/z
          *    (escritas em destinos disjuntos - ver comentario no topo) */
-        #pragma omp parallel for collapse(2) schedule(static)
+        #pragma omp parallel for collapse(2) schedule(SCHED)
         for (int z = 0; z < NZ; z++) {
             for (int y = 0; y < NY; y++) {
                 for (int x = 0; x < NX; x++) {
@@ -116,7 +122,7 @@ int main(void) {
         }
 
         /* 3a. Entrada de vento (x=0): velocidade constante */
-        #pragma omp parallel for schedule(static)
+        #pragma omp parallel for schedule(SCHED)
         for (int z = 0; z < NZ; z++)
             for (int y = 0; y < NY; y++) {
                 if (obstacle[IDX3D(0,y,z)]) continue;
@@ -125,7 +131,7 @@ int main(void) {
             }
 
         /* 3b. Saida (x=NX-1): fluxo livre (zero-gradient) */
-        #pragma omp parallel for schedule(static)
+        #pragma omp parallel for schedule(SCHED)
         for (int z = 0; z < NZ; z++)
             for (int y = 0; y < NY; y++) {
                 if (obstacle[IDX3D(NX-1,y,z)]) continue;
@@ -137,7 +143,7 @@ int main(void) {
         double *tmp = f; f = fn; fn = tmp;
 
         if ((step + 1) % OUTPUT_EVERY == 0 || step == N_STEPS - 1) {
-            #pragma omp parallel for collapse(2) schedule(static)
+            #pragma omp parallel for collapse(2) schedule(SCHED)
             for (int z = 0; z < NZ; z++) {
                 for (int y = 0; y < NY; y++) {
                     for (int x = 0; x < NX; x++) {
