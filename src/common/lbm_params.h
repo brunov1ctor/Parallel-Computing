@@ -59,9 +59,7 @@ static const int LBM_OPP[Q] = {0, 2,1, 4,3, 6,5, 10,9,8,7, 14,13,12,11, 18,17,16
 #define IDXF(x,y,z,i)  (IDX3D((x),(y),(z))*Q + (i))
 
 /* Testa se a célula (x,y,z) está dentro do obstáculo: uma esfera fixa,
- * usada pelas três versões de benchmark (serial/openmp/cuda). O
- * viewport interativo tem seu próprio sistema de formas trocáveis
- * (esfera, caixa, cilindro, etc.) e não usa esta função. */
+ * usada pelas três versões (serial/openmp/cuda). */
 static inline int is_obstacle(int x, int y, int z) {
     double dx = x - OBST_CX, dy = y - OBST_CY, dz = z - OBST_CZ;
     return (dx*dx + dy*dy + dz*dz) <= (double)(OBST_R*OBST_R);

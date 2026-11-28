@@ -7,7 +7,6 @@
 #   make serial
 #   make openmp
 #   make cuda
-#   make viewport   -> janela interativa (precisa do raylib em third_party/)
 #   make RES="-DNX=64 -DNY=32 -DNZ=32"   -> muda a resolucao da grade
 #   make clean
 
@@ -16,9 +15,6 @@ NVCC    ?= nvcc
 CFLAGS  := -O3 -std=gnu11 -Wall
 OMPFLAGS:= -fopenmp
 NVFLAGS := -O3 -std=c++11
-
-RAYLIB_DIR := third_party/raylib-6.2_win64_mingw-w64
-RAYLIB_LIBS:= -lraylib -lopengl32 -lgdi32 -lwinmm
 
 RES ?=
 
@@ -33,10 +29,7 @@ openmp: src/openmp/lbm_openmp.c src/common/lbm_params.h src/common/lbm_io.h
 cuda: src/cuda/lbm_cuda.cu src/common/lbm_params.h src/common/lbm_io.h
 	$(NVCC) $(NVFLAGS) $(RES) -o lbm_cuda src/cuda/lbm_cuda.cu
 
-viewport: src/viewport/lbm_viewport.c src/common/lbm_params.h
-	$(CC) $(CFLAGS) $(OMPFLAGS) $(RES) -I$(RAYLIB_DIR)/include -o lbm_viewport src/viewport/lbm_viewport.c -L$(RAYLIB_DIR)/lib $(RAYLIB_LIBS) -lm
-
 clean:
-	rm -f lbm_serial lbm_openmp lbm_cuda lbm_viewport *.pgm
+	rm -f lbm_serial lbm_openmp lbm_cuda *.pgm
 
-.PHONY: all serial openmp cuda viewport clean
+.PHONY: all serial openmp cuda clean
